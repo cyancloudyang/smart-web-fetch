@@ -22,12 +22,9 @@ This skill installs SKILL.md only — **the `scripts/` directory is NOT included
 mkdir -p ~/.hermes/skills/smart-web-fetch/scripts
 ```
 
-Then copy the 312-line v4 script from the canonical source:
-- `~/Downloads/smart-web-fetch-repo/scripts/searx_pro_engine.py`
-- `~/.agents/scripts/searx_pro_engine.py`
-- `~/.claude/scripts/searx_pro_engine.py`
-- `~/.claude/skills/smart-web-fetch/scripts/searx_pro_engine.py`
-- `~/.config/kilo/scripts/searx_pro_engine.py`
+Then copy the 590-line v5 script from the canonical source (GitHub: cyancloudyang/smart-web-fetch):
+- `scripts/searx_pro_engine.py` in the repo
+- `~/.hermes/skills/smart-web-fetch/scripts/searx_pro_engine.py` (local Hermes copy)
 
 Verify: `ls -la ~/.hermes/skills/smart-web-fetch/scripts/`
 
