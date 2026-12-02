@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Lint (syntax + undefined names only)
+        run: ruff check --select E9,F63,F7,F82,F821,F811,F401 --ignore F401 --output-format=concise .
+
+      - name: Offline self-test
+        run: python skills/smart-web-fetch/scripts/searx_pro_engine.py --self-test
+
+      - name: Unit + integration tests (no network)
+        run: python -m unittest discover -s tests -v
+
+      - name: Guard against host-coupled absolute paths
+        run: |
+          if grep -rInE '/Users/[A-Za-z0-9._-]+' --include='*.py' --include='*.md' \
+              skills scripts tests SKILL.md 2>/dev/null; then
+            echo "::error::absolute /Users/... path found in repo (breaks I1 host decoupling)"
+            exit 1
+          fi
+          echo "no absolute host paths"
