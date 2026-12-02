@@ -1,6 +1,6 @@
 # Smart-Web-Fetch
 
-**Multi-node Bilingual Search Engine for AI Agents.**
+**Multi-node bilingual SearXNG search for AI agents — with node health diagnostics.**
 
 [English](#english) | [中文](#中文)
 
@@ -9,26 +9,55 @@
 <a name="english"></a>
 ## English
 
-Smart-Web-Fetch is an advanced search skill designed for AI agents (like Claude Code, Gemini CLI, or any LLM with tool-use capabilities). It leverages multiple distributed SearXNG instances and Jina Proxy to provide high-quality, noise-free, and bilingual (ZH/EN) search results.
+Smart-Web-Fetch is a search skill for AI agents (Claude Code, Gemini CLI, Hermes,
+or any LLM with shell access). It queries several distributed SearXNG instances in
+parallel, ranks results by cross-node consensus, and — unlike a naive scraper —
+reports **why** a node failed.
 
-### Key Features
+### Why v6
 
-- **Bilingual Alignment**: Searches in both Chinese and English to capture the best information from global sources.
-- **Multi-node Redundancy**: Automatically selects the fastest and most reliable SearXNG nodes.
-- **Consensus Ranking**: Ranks results based on hits across different nodes for higher authority.
-- **Noiseless Reading**: Integrated with Jina Proxy (`r.jina.ai`) for clean Markdown full-text extraction.
-- **Multi-round Escalation**: Supports R1 (Core), R2 (Expand), and R3 (Fallback) query logic with early termination.
+A census of all 91 instances published by `searx.space` (2026-12-02) found the
+public fleet in five states at once: 54 answered 200 with a JS/CAPTCHA wall or an
+empty page, 10 answered 403 with an Anubis PoW challenge, ~10 answered 5xx, and
+roughly one answered with parseable results on an un-paced request.
+
+v5 collapsed all of that into `effective_results: 0`. v6 classifies every
+response, keeps a per-node health cache with TTLs, and escalates between two
+acquisition channels. Full evidence:
+[`references/node-failure-taxonomy.md`](skills/smart-web-fetch/references/node-failure-taxonomy.md).
+
+### Features
+
+- **Bilingual alignment**: ZH (`language=zh-CN`) and EN (`language=en-US`) in one
+  run, results interleaved so one language cannot crowd out the other.
+- **Node health cache**: what each instance did last time, with per-class TTLs.
+- **Failure taxonomy**: `OK` / `EMPTY` / `GATED` / `CHALLENGE_*` / `RATE_LIMITED` /
+  `HTTP_ERROR` / `TIMEOUT` / …
+- **Two channels**: direct (JSON → HTML, Anubis PoW solved in-process) and
+  [Jina reader](https://r.jina.ai) escalation when direct is gated or throttled.
+- **Consensus ranking**: `hits` = number of independent nodes that returned a URL.
+- **Auditable runs**: `run.json` per run (per-node events) and a manifest for
+  every saved deliverable.
+- **Offline test suite**: 25 cases against a local mock SearXNG, run in CI.
 
 ### Structure
 
 ```text
 .
-├── scripts/
-│   └── searx_pro_engine.py    # The core Python search engine
 ├── skills/
 │   └── smart-web-fetch/
-│       └── SKILL.md           # Instructions for AI agents
-├── .gitignore
+│       ├── SKILL.md                    # agent-facing operational guide
+│       ├── scripts/
+│       │   └── searx_pro_engine.py     # the engine (single source of truth)
+│       └── references/
+│           ├── anubis-bypass.md
+│           └── node-failure-taxonomy.md
+├── scripts/
+│   └── searx_pro_engine.py             # deprecated shim → skill copy (removed in v7)
+├── tests/
+│   └── test_engine.py                  # offline unit + integration tests
+├── .github/workflows/ci.yml
+├── requirements.txt
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── LICENSE
@@ -37,108 +66,129 @@ Smart-Web-Fetch is an advanced search skill designed for AI agents (like Claude 
 
 ### Installation
 
-1. **Clone the repository**:
+1. **Clone**:
 ```bash
 git clone https://github.com/cyancloudyang/smart-web-fetch.git
 cd smart-web-fetch
 ```
 
-2. **Dependencies**: Requires Python 3.x and the `requests` library.
+2. **Dependencies** (Python 3.11+):
 ```bash
-pip install requests
+pip install -r requirements.txt
 ```
 
-3. **Skill Setup**: Copy the `skills/smart-web-fetch` directory to your agent's skill directory (e.g., `~/.agents/skills/` or `~/.claude/skills/`).
+3. **Install the skill** — copy the whole directory, not just `SKILL.md`:
+```bash
+cp -R skills/smart-web-fetch ~/.agents/skills/    # or ~/.claude/skills/, ~/.gemini/skills/
+```
 
-### Usage for Humans
-
-Run the engine directly from the command line:
+### Usage
 
 ```bash
-python3 scripts/searx_pro_engine.py "关键词" "English Keywords"
+python3 skills/smart-web-fetch/scripts/searx_pro_engine.py \
+  "核心关键词;扩展关键词" "core keywords;expanded keywords"
 ```
 
-For multi-round search:
+Useful flags:
+
 ```bash
-python3 scripts/searx_pro_engine.py "核心关键词;扩展关键词" "Core Keywords;Expanded Keywords"
+# save a deliverable + manifest (intermediates stay in $TMPDIR)
+... --out ~/artifacts/2026-12-02-topic/results.json
+
+# live census of the fleet; refreshes the health cache
+... --doctor
+
+# use a single (self-hosted) instance — recommended, see below
+... --searxng http://localhost:8888 --channels direct
+
+# offline self-check
+... --self-test
 ```
 
-### Usage for Agents
+Exit codes: `0` results, `2` ran but produced nothing (degraded), `1` usage error.
 
-Once the skill is installed, instruct your agent to:
-```
-activate_skill(name='smart-web-fetch')
+### Self-hosted instance (recommended)
+
+The public fleet is gated and rate-limits shared egress IPs. One container
+removes both problems:
+
+```bash
+docker run -d --name searxng -p 8888:8080 searxng/searxng
+export SEARXNG_URL=http://localhost:8888
 ```
 
-The agent will then follow the operational guide in `SKILL.md` to perform intelligent keyword engineering and execute the search.
+### Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ---
 
 <a name="中文"></a>
 ## 中文
 
-Smart-Web-Fetch 是一款专为 AI Agent 设计的先进搜索技能。它利用多个分布式 SearXNG 实例和 Jina Proxy，提供高质量、无噪音的双语（中/英）搜索结果。
+Smart-Web-Fetch 是给 AI Agent（Claude Code、Gemini CLI、Hermes，或任何能执行 shell 的
+LLM）用的搜索技能。它并行查询多个 SearXNG 实例、按跨节点共识排序，并且——不像粗暴的
+爬虫——会告诉你**每个节点为什么失败**。
+
+### v6 为什么重写
+
+对 `searx.space` 公布的 91 个实例做全量普查（2026-12-02）：54 个返回 200 但内容是
+JS/CAPTCHA 门禁页或空页，10 个返回 403 + Anubis PoW，约 10 个 5xx；不节流情况下能
+正常出结果的只有 1 个左右。
+
+v5 把这一切都塌成一句 `effective_results: 0`。v6 对每个响应分类、维护带 TTL 的节点健康
+缓存，并在两条取数通道之间自动升级。完整证据见
+[`references/node-failure-taxonomy.md`](skills/smart-web-fetch/references/node-failure-taxonomy.md)。
 
 ### 核心特性
 
-- **双语对齐**：同时搜索中英文，获取全球范围内的最佳信息
-- **多节点冗余**：自动选择最快、最可靠的 SearXNG 节点
-- **共识排名**：基于多节点命中次数排名，结果更权威
-- **纯净阅读**：集成 Jina Proxy (`r.jina.ai`)，提取干净的 Markdown 全文
-- **多级递进**：支持 R1（核心）、R2（扩展）、R3（回退）查询策略，自动终止
-
-### 项目结构
-
-```text
-.
-├── scripts/
-│   └── searx_pro_engine.py    # Python 核心搜索引擎
-├── skills/
-│   └── smart-web-fetch/
-│       └── SKILL.md           # AI Agent 使用指南
-├── .gitignore
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── LICENSE
-└── README.md
-```
+- **双语对齐**：中文走 `language=zh-CN`、英文走 `en-US`，结果按语言交错——
+  实测 `language=all` 会让中文查询返回 YouTube 样板页。
+- **节点健康缓存**：记录每个实例上次的表现，分类别 TTL。
+- **失败分类学**：`OK` / `EMPTY` / `GATED` / `CHALLENGE_*` / `RATE_LIMITED` /
+  `HTTP_ERROR` / `TIMEOUT` …
+- **双通道**：direct（先 JSON 后 HTML，进程内解 Anubis PoW）+ Jina 阅读器兜底升级。
+- **共识排序**：`hits` = 返回该链接的独立节点数。
+- **可审计**：每次运行有 `run.json`（逐节点事件），交付文件带 manifest。
+- **离线测试**：25 例，跑在本地 mock SearXNG 上，CI 覆盖。
 
 ### 安装
 
-1. **克隆仓库**：
 ```bash
 git clone https://github.com/cyancloudyang/smart-web-fetch.git
 cd smart-web-fetch
+pip install -r requirements.txt                 # 需要 Python 3.11+
+cp -R skills/smart-web-fetch ~/.agents/skills/  # 必须整目录复制，不能只拷 SKILL.md
 ```
 
-2. **安装依赖**：需要 Python 3.x 和 `requests` 库
-```bash
-pip install requests
-```
-
-3. **配置 Skill**：将 `skills/smart-web-fetch` 目录复制到你的 Agent skill 目录（如 `~/.agents/skills/` 或 `~/.claude/skills/`）
-
-### 人类使用方法
-
-直接从命令行运行搜索引擎：
+### 使用
 
 ```bash
-python3 scripts/searx_pro_engine.py "关键词" "English Keywords"
+python3 skills/smart-web-fetch/scripts/searx_pro_engine.py \
+  "核心关键词;扩展关键词" "core keywords;expanded keywords"
+
+# 保存交付文件（中间物留在 $TMPDIR）
+... --out ~/artifacts/2026-12-02-topic/results.json
+
+# 节点普查 + 刷新健康缓存
+... --doctor
+
+# 用单个自建实例（推荐）
+... --searxng http://localhost:8888 --channels direct
 ```
 
-多级搜索示例：
+退出码：`0` 有结果，`2` 跑完但没结果（降级），`1` 用法错误/异常。
+
+### 自建实例（推荐）
+
+公共池既有门禁又对共享出口 IP 限流，一个容器同时解决两件事：
+
 ```bash
-python3 scripts/searx_pro_engine.py "核心关键词;扩展关键词" "Core Keywords;Expanded Keywords"
+docker run -d --name searxng -p 8888:8080 searxng/searxng
+export SEARXNG_URL=http://localhost:8888
 ```
-
-### Agent 使用方法
-
-安装 skill 后，指示你的 Agent：
-```
-activate_skill(name='smart-web-fetch')
-```
-
-Agent 将遵循 `SKILL.md` 中的操作指南，执行智能关键词工程并返回搜索结果。
 
 ---
 

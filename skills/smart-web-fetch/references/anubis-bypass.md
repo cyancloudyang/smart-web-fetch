@@ -76,6 +76,30 @@ GET {origin}/.within.website/x/cmd/anubis/api/pass-challenge
 
 On success (200), the server sets the auth cookie (`techaro.lol-anubis=<jwt>`) which grants access to all subsequent requests on that origin.
 
+**Do not follow the redirect.** `pass-challenge` answers `302` with `Location: <the original search URL>`. If you let the HTTP client follow it, the follow-up request lands on the *search* endpoint, which may answer `429` because the instance's own limiter is engaged. v5 treated that `429` as "bypass failed" and threw away a perfectly good auth cookie. Request with `allow_redirects=False` and judge success by **cookie presence**, not by the status of the followed request:
+
+```python
+solved = session.get(pass_url, params=params, timeout=10, allow_redirects=False)
+auth = {c.name: c.value for c in session.cookies if "anubis" in c.name.lower()}
+if solved.status_code in (200, 204, 301, 302, 303, 307, 308) and auth:
+    return True          # solved; the search request is a separate concern
+```
+
+### Block Mode and the "could not load" Variant
+
+Two non-solvable Anubis shapes exist and must be distinguished from a missing challenge:
+
+```html
+<!-- block mode: no PoW to solve -->
+<script id="anubis_challenge" type="application/json">null</script>
+
+<!-- JS-bundle failure: no challenge tag at all, but still Anubis -->
+<h1>Making sure you&#39;re not a bot!</h1>
+<p>Anubis could not load its JavaScript. The server may be overloaded.</p>
+```
+
+The second shape is why "no `anubis_challenge` tag" cannot be read as "no Anubis". Match the UI strings as well (`making sure you're not a bot`, `anubis could not load its JavaScript`), otherwise the page is misclassified as an empty result set.
+
 ## Python Implementation
 
 ```python
@@ -153,12 +177,18 @@ Instances behind Anubis (bypassable with this method):
 
 ### Integration with searx_pro_engine.py
 
-The engine currently uses Jina proxy (`r.jina.ai`) to fetch SearX pages. To use Anubis bypass:
+Since v6 the engine implements this directly (`anubis_bypass()` in
+`skills/smart-web-fetch/scripts/searx_pro_engine.py`):
 
-1. Replace Jina proxy calls with direct node requests using a session with auth cookies.
-2. Before querying a node, call `anubis_bypass(session, node_url)` to obtain auth cookie.
-3. Fetch search results directly: `session.get(f"{node_url}search?q=...&format=json")`.
-4. Parse JSON results instead of Markdown from Jina.
+1. Direct node requests with a per-origin session and a cookie jar (TTL 30 min).
+2. Before querying a node, solve the challenge for the search URL.
+3. Try `format=json` first, fall back to the HTML parser.
+4. Classify every response (`OK` / `GATED` / `CHALLENGE_*` / `RATE_LIMITED` ...)
+   so a failure is a named state instead of an empty list.
+
+The Jina reader channel (`https://r.jina.ai/<node>/search?q=...`) renders the
+same pages in a browser, so it passes Anubis, Substation and CAP gates that the
+direct channel cannot — at the cost of latency and a 20 requests/minute limit.
 
 ### Pitfalls
 
