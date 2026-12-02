@@ -47,3 +47,10 @@ htmlcov/
 # Temporary files
 *.tmp
 *.bak
+
+# smart-web-fetch v6 intermediates (three-plane discipline: never commit runs)
+runs/
+*.jsonl
+nodes.json
+*.manifest.json
+!tests/fixtures/*.manifest.json

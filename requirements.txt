@@ -1,0 +1,4 @@
+# Runtime dependency of skills/smart-web-fetch/scripts/searx_pro_engine.py.
+# Pinned to the version Hermes ships so the script runs on the same interpreter
+# as the host agent; bump deliberately, not implicitly.
+requests==2.33.0
